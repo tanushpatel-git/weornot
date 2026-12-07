@@ -5,8 +5,8 @@
 
 const argon2 = require("argon2");
 const prisma = require("../config/database");
-const {generateAccessToken,generateRefreshToken,} = require("../utils/jwt");
-
+const {
+  generateAccessToken,generateRefreshToken,verifyRefreshToken,} = require("../utils/jwt");
 const crypto = require("crypto");
 const registerUser = async ({
   fullName,
@@ -115,7 +115,124 @@ const loginUser = async ({ email, password }) => {
   };
 };
 
+const refreshUser = async (token) => {
+  let payload;
+
+  try {
+    payload = verifyRefreshToken(token);
+  } catch (error) {
+    const authError = new Error("Invalid or expired refresh token");
+    authError.statusCode = 401;
+    throw authError;
+  }
+
+  if (!payload.sub || payload.type !== "refresh") {
+    const error = new Error("Invalid or expired refresh token");
+    error.statusCode = 401;
+    throw error;
+  }
+
+  const tokenHash = crypto
+    .createHash("sha256")
+    .update(token)
+    .digest("hex");
+
+  return prisma.$transaction(async (tx) => {
+    const storedToken = await tx.refreshToken.findUnique({
+      where: { tokenHash },
+      include: { user: true },
+    });
+
+    const now = new Date();
+
+    if (
+      !storedToken ||
+      storedToken.userId !== payload.sub ||
+      storedToken.revokedAt ||
+      storedToken.expiresAt <= now
+    ) {
+      const error = new Error("Invalid or expired refresh token");
+      error.statusCode = 401;
+      throw error;
+    }
+
+    const revokeResult = await tx.refreshToken.updateMany({
+      where: {
+        id: storedToken.id,
+        revokedAt: null,
+        expiresAt: { gt: now },
+      },
+      data: {
+        revokedAt: now,
+      },
+    });
+
+    if (revokeResult.count !== 1) {
+      const error = new Error("Invalid or expired refresh token");
+      error.statusCode = 401;
+      throw error;
+    }
+
+    const user = storedToken.user;
+
+    const accessToken = generateAccessToken(user);
+    const refreshToken = generateRefreshToken(user);
+
+    const decodedToken = require("jsonwebtoken").decode(refreshToken);
+
+    const newStoredToken = await tx.refreshToken.create({
+      data: {
+        tokenHash: crypto
+          .createHash("sha256")
+          .update(refreshToken)
+          .digest("hex"),
+        userId: user.id,
+        expiresAt: new Date(decodedToken.exp * 1000),
+      },
+    });
+
+    await tx.refreshToken.update({
+      where: { id: storedToken.id },
+      data: {
+        replacedBy: newStoredToken.id,
+      },
+    });
+
+    return {
+      user: {
+        id: user.id,
+        fullName: user.fullName,
+        email: user.email,
+        contactNumber: user.contactNumber,
+        address: user.address,
+      },
+      accessToken,
+      refreshToken,
+    };
+  });
+};
+
+const logoutUser = async (token) => {
+  const tokenHash = crypto
+    .createHash("sha256")
+    .update(token)
+    .digest("hex");
+
+  await prisma.refreshToken.updateMany({
+    where: {
+      tokenHash,
+      revokedAt: null,
+    },
+    data: {
+      revokedAt: new Date(),
+    },
+  });
+};
+
+
 module.exports = {
   registerUser,
   loginUser,
+refreshUser,
+logoutUser,
 };

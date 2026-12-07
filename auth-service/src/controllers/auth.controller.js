@@ -1,13 +1,11 @@
 //Reads request and validates input
 const {
   registerSchema,
-  loginSchema,
-} = require("../validators/auth.validators");
+  loginSchema,} = require("../validators/auth.validators");
 
 const {
-  registerUser,
-  loginUser,
-} = require("../services/auth.service");
+  registerUser, loginUser,refreshUser,logoutUser} = require("../services/auth.service");
+const prisma = require("../config/database");
 
 const register = async (req, res, next) => {
   try {
@@ -72,7 +70,127 @@ const login = async (req, res, next) => {
   }
 };
 
+const getMe = async (req, res, next) => {
+  try {
+    const user = await prisma.user.findUnique({
+      where: {
+        id: req.user.id,
+      },
+      select: {
+        id: true,
+        fullName: true,
+        email: true,
+        contactNumber: true,
+        address: true,
+        createdAt: true,
+      },
+    });
+
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        error: {
+          code: "USER_NOT_FOUND",
+          message: "User not found",
+        },
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        user,
+      },
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+const refresh = async (req, res, next) => {
+  try {
+    const refreshToken = req.cookies?.refreshToken;
+
+    if (!refreshToken) {
+      return res.status(401).json({
+        success: false,
+        error: {
+          code: "UNAUTHORIZED",
+          message: "Refresh token required",
+        },
+      });
+    }
+
+    const result = await refreshUser(refreshToken);
+
+    res.cookie("refreshToken", result.refreshToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: "/api/v1/auth",
+      maxAge: 7 * 24 * 60 * 60 * 1000,
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: "Token refreshed successfully",
+      data: {
+        user: result.user,
+        accessToken: result.accessToken,
+      },
+    });
+  } catch (error) {
+    if (error.statusCode === 401) {
+      res.clearCookie("refreshToken", {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === "production",
+        sameSite: "lax",
+        path: "/api/v1/auth",
+      });
+
+      return res.status(401).json({
+        success: false,
+        error: {
+          code: "INVALID_REFRESH_TOKEN",
+          message: error.message,
+        },
+      });
+    }
+
+    return next(error);
+  }
+};
+
+const logout = async (req, res, next) => {
+  try {
+    const refreshToken = req.cookies?.refreshToken;
+
+    if (refreshToken) {
+      await logoutUser(refreshToken);
+    }
+
+    res.clearCookie("refreshToken", {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: "/api/v1/auth",
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: "Logout successful",
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+
+
 module.exports = {
   register,
   login,
+  getMe,
+  refresh,
+  logout,
 };
