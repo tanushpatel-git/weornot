@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'page/home_page.dart';
 import 'page/register_page.dart';
+import 'page/splash_page.dart';
 
 void main() {
   debugPaintBaselinesEnabled = false;
@@ -16,9 +17,14 @@ class MyApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Frontend',
-      initialRoute: 'home',
+      title: 'weOrNot',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        scaffoldBackgroundColor: const Color(0xFFF7F5F2),
+      ),
+      initialRoute: 'splash',
       routes: {
+        'splash': (context) => const SplashPage(),
         'home': (context) => const HomePage(),
         'register': (context) => const RegisterPage(),
       },
